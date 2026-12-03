@@ -61,11 +61,15 @@
 
   // Current monthly rate of a fixed item (see recurring in the data): the latest charge; a bimonthly bill is halved;
   // a yearly item is its yearly sum / 12; a seasonal item is the average of its last four charges.
-  function rate(it, ms) {
-    var all = ms.map(function (m) { return (it.m && it.m[m]) || 0; }), n = all.filter(function (x) { return x > 0; });
+  function rate(it, ms, cur) {
+    // `cur` = the current month, still being charged. A variable bill is averaged over finished months only, so a first
+    // partial charge this month does not pull the average down (it is used only when there is nothing else).
+    var use = (it.variable && cur) ? ms.filter(function (m) { return m !== cur; }) : ms;
+    var all = use.map(function (m) { return (it.m && it.m[m]) || 0; }), n = all.filter(function (x) { return x > 0; });
+    if (!n.length && use !== ms) { all = ms.map(function (m) { return (it.m && it.m[m]) || 0; }); n = all.filter(function (x) { return x > 0; }); }
     if (!n.length) return 0;
     var s = n.reduce(function (p, x) { return p + x; }, 0);
-    if (it.annual) return (it.yearly || s) / 12;
+    if (it.annual) return it.yearly ? it.yearly / 12 : 0;   // a yearly item with no declared yearly total has no monthly rate: what was paid shows in its status
     var r = it.variable ? n.slice(-4).reduce(function (p, x) { return p + x; }, 0) / Math.min(4, n.length) : n[n.length - 1];
     return r / (it.period || 1);
   }

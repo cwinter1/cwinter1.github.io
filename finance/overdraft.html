@@ -192,7 +192,7 @@ details.fold>.fbody{border:1px solid var(--bo);border-top:0;border-radius:0 0 va
     <label class="slrow" for="ach"><span>כמה מהדרך החדשה מצליחים?</span><input type="range" id="ach" min="0" max="100" step="10"><output id="achVal" for="ach"></output></label>
   </div>
   <div class="mcard" style="padding:14px 12px;margin-top:10px"><div class="chart-wrap" style="height:260px"><canvas id="projChart" role="img" aria-label="תחזית היתרה: בלי שינוי בהרגלים מול התוכנית"></canvas></div></div>
-  <div class="lg2"><span><i style="background:#9aa4ad"></i>בפועל</span><span><i style="background:var(--r)"></i>בלי שינוי בהרגלים</span><span><i style="background:var(--b)"></i>אם עומדים בדרך החדשה</span><span><i style="background:rgba(250,204,21,.7)"></i>המסגרת</span></div>
+  <div class="lg2"><span><i style="background:var(--m)"></i>בפועל</span><span><i style="background:var(--r)"></i>בלי שינוי בהרגלים</span><span><i style="background:var(--b)"></i>אם עומדים בדרך החדשה</span><span><i style="background:rgba(250,204,21,.7)"></i>המסגרת</span></div>
   <div class="mcard" style="margin-top:10px"><table class="mtbl">
     <thead><tr><th>תרחיש</th><th>היתרה משתנה</th><th>יוצאים מהמינוס</th></tr></thead>
     <tbody id="scenTable"></tbody></table></div>
@@ -219,7 +219,7 @@ details.fold>.fbody{border:1px solid var(--bo);border-top:0;border-radius:0 0 va
 
 <details class="fold"><summary>התוכנית <span class="sb a" id="phaseBadge"></span></summary><div class="fbody">  <div id="phases"></div>
   <div class="mcard" style="margin-top:10px"><table class="mtbl">
-    <thead><tr><th>קטגוריה</th><th>ממוצע ג'ול–אוק</th><th>שלב 1</th><th>שלב 2</th><th>שלב 3</th><th>חיסכון בחודש</th></tr></thead>
+    <thead><tr><th>קטגוריה</th><th id="avgHead">ממוצע ג'ול–אוק</th><th>שלב 1</th><th>שלב 2</th><th>שלב 3</th><th>חיסכון בחודש</th></tr></thead>
     <tbody id="capTable"></tbody></table></div>
   <div class="mnote" id="capNote"></div></div></details>
 
@@ -251,6 +251,7 @@ const PL = DATA_.od_plan, P = DATA_.position, M = DATA_.monthly || [], D = DATA_
 if (!PL || !P || !P.bank) { document.getElementById('odEmpty').hidden = false; return; }
 document.getElementById('odRoot').hidden = false;
 
+const TK = n => WF.css(n) || '#888';
 const fmt = n => '₪' + Math.round(Math.abs(n)).toLocaleString('he-IL');
 const sg = n => `<span dir="ltr">${n < 0 ? '−' : n > 0 ? '+' : ''}${fmt(n)}</span>`;
 const esc = t => String(t == null ? '' : t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -261,6 +262,7 @@ const mFull = k => HEB_FULL[+k.slice(5, 7) - 1] + ' ' + k.slice(0, 4);
 const keyOf = lab => { const m = /^(\S+)\s+(\d\d)$/.exec(lab); const i = m ? MON.indexOf(m[1]) : -1; return i < 0 ? null : '20' + m[2] + '-' + String(i + 1).padStart(2, '0'); };
 const addM = (k, n) => { let y = +k.slice(0, 4), m = +k.slice(5, 7) - 1 + n; y += Math.floor(m / 12); m = ((m % 12) + 12) % 12; return y + '-' + String(m + 1).padStart(2, '0'); };
 const CAT = {groceries:'מכולת', restaurants:'מסעדות/קפה', fuel:'דלק', clothing:'ביגוד', entertainment:'פנאי ובידור', subscriptions:'מנויים', kids_activities:'פעילויות ילדים', health:'בריאות', utilities:'חשבונות', building_fee:'ועד בית', travel:'נסיעות', shopping:'קניות', savings:'חיסכון', other:'אחר', transfers:'העברות (ביט)', loans:'הלוואות', mortgage:'משכנתא', cash:'מזומן', interest:'ריבית מינוס', insurance:'ביטוח', transport:'תחבורה', card_fee:'עמלות כרטיס', education:'חינוך'};
+(() => { const b = PL.base_months || []; if (b.length) document.getElementById('avgHead').textContent = 'ממוצע ' + mLabel(b[0]) + '–' + mLabel(b[b.length - 1]); })();
 const mean = a => a.length ? a.reduce((s, x) => s + x, 0) / a.length : 0;
 
 // ── history of closed months (regular income only) ──
@@ -289,7 +291,8 @@ const startDate = complete ? P.as_of : (lastPt ? lastPt[0] : P.as_of);
 const startKey = startDate.slice(0, 7);
 
 // ── HERO ──
-const upd = P.as_of ? new Date(P.as_of) : null;
+const ld = k => { const a = String(k).split('-'); return new Date(+a[0], +a[1] - 1, +a[2]); };
+const upd = P.as_of ? ld(P.as_of) : null;
 document.getElementById('heroEye').textContent = 'יציאה ממינוס' + (upd ? ' — מצב ל-' + upd.getDate() + ' ב' + HEB_FULL[upd.getMonth()] : '');
 document.getElementById('heroSub').textContent = 'שני מספרים: מה שהבנק רואה, ומה שבאמת חייבים אחרי חיובי האשראי';
 const use = P.limit ? Math.abs(P.bank) / P.limit : 0;
@@ -316,15 +319,15 @@ new Chart(document.getElementById('histChart'), {
   type: 'line',
   data: { labels: pts.map(p => p[0].slice(5)),
     datasets: [
-      { label: 'חוב נטו', data: pts.map(p => p[2]), borderColor: '#f87171', backgroundColor: 'rgba(248,113,113,.08)', borderWidth: 2, pointRadius: 0, tension: .15, fill: true },
-      { label: 'בנק', data: pts.map(p => p[1]), borderColor: '#60a5fa', borderWidth: 1.5, pointRadius: 0, tension: .15, borderDash: [4, 3] },
-      lim != null ? { label: 'מסגרת', data: pts.map(() => lim), borderColor: 'rgba(250,204,21,.6)', borderWidth: 1.2, pointRadius: 0, borderDash: [2, 3] } : null,
+      { label: 'חוב נטו', data: pts.map(p => p[2]), borderColor: TK('--expense'), backgroundColor: 'rgba(248,113,113,.08)', borderWidth: 2, pointRadius: 0, tension: .15, fill: true },
+      { label: 'בנק', data: pts.map(p => p[1]), borderColor: TK('--net'), borderWidth: 1.5, pointRadius: 0, tension: .15, borderDash: [4, 3] },
+      lim != null ? { label: 'מסגרת', data: pts.map(() => lim), borderColor: TK('--warn'), borderWidth: 1.2, pointRadius: 0, borderDash: [2, 3] } : null,
     ].filter(Boolean) },
   options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
-    plugins: { legend: { display: true, labels: { color: '#888', font: { size: 10 }, boxWidth: 10 } },
+    plugins: { legend: { display: true, labels: { color: TK('--m'), font: { size: 10 }, boxWidth: 10 } },
       tooltip: { callbacks: { label: c => ` ${c.dataset.label}: ${c.raw < 0 ? '−' : ''}${fmt(c.raw)}` } } },
-    scales: { x: { grid: { display: false }, ticks: { color: '#888', font: { size: 9 }, maxTicksLimit: 8 } },
-      y: { grid: { color: 'rgba(255,255,255,.04)' }, ticks: { color: '#888', font: { size: 10 }, callback: v => (v / 1000) + 'k' } } } }
+    scales: { x: { grid: { display: false }, ticks: { color: TK('--m'), font: { size: 9 }, maxTicksLimit: 8 } },
+      y: { grid: { color: TK('--bo') }, ticks: { color: TK('--m'), font: { size: 10 }, callback: v => (v / 1000) + 'k' } } } }
 });
 // month-end points
 const endPt = {}; ser.forEach(p => { endPt[p[0].slice(0, 7)] = p; });
@@ -410,30 +413,30 @@ const exitMark = { id: 'exitMark', afterDatasetsDraw(ch) {
   const idx = ch.$exit; if (idx == null || idx < 0) return;
   const m = ch.getDatasetMeta(2).data[idx]; if (!m) return;
   const c = ch.ctx; c.save();
-  c.beginPath(); c.arc(m.x, m.y, 6, 0, 7); c.fillStyle = '#60a5fa'; c.fill(); c.lineWidth = 2; c.strokeStyle = '#0a0a0a'; c.stroke();
-  c.font = '600 12px "Space Grotesk",sans-serif'; c.fillStyle = '#60a5fa'; c.textAlign = m.x > ch.chartArea.right - 70 ? 'right' : 'center'; c.textBaseline = 'bottom';
+  c.beginPath(); c.arc(m.x, m.y, 6, 0, 7); c.fillStyle = TK('--net'); c.fill(); c.lineWidth = 2; c.strokeStyle = TK('--bg'); c.stroke();
+  c.font = '600 12px Heebo,sans-serif'; c.fillStyle = TK('--net'); c.textAlign = m.x > ch.chartArea.right - 70 ? 'right' : 'center'; c.textBaseline = 'bottom';
   c.fillText(ch.$exitLabel || '', m.x, m.y - 12); c.restore();
 } };
 const guides = { id: 'guides', beforeDatasetsDraw(ch) {
   const a = ch.chartArea, c = ch.ctx, yz = ch.scales.y.getPixelForValue(0), xn = ch.scales.x.getPixelForValue(ixOf(anchorKey));
   c.save();
-  if (yz >= a.top && yz <= a.bottom) { c.beginPath(); c.moveTo(a.left, yz); c.lineTo(a.right, yz); c.lineWidth = 1.5; c.strokeStyle = 'rgba(100,100,100,.65)'; c.stroke(); c.font = '600 11px "Space Grotesk",sans-serif'; c.fillStyle = '#888'; c.textAlign = 'left'; c.textBaseline = 'bottom'; c.fillText('0 = יצאנו מהמינוס', a.left + 6, yz - 4); }
+  if (yz >= a.top && yz <= a.bottom) { c.beginPath(); c.moveTo(a.left, yz); c.lineTo(a.right, yz); c.lineWidth = 1.5; c.strokeStyle = 'rgba(100,100,100,.65)'; c.stroke(); c.font = '600 11px Heebo,sans-serif'; c.fillStyle = TK('--m'); c.textAlign = 'left'; c.textBaseline = 'bottom'; c.fillText('0 = יצאנו מהמינוס', a.left + 6, yz - 4); }
   c.beginPath(); c.moveTo(xn, a.top); c.lineTo(xn, a.bottom); c.lineWidth = 1; c.setLineDash([4, 4]); c.strokeStyle = 'rgba(120,120,120,.6)'; c.stroke(); c.setLineDash([]);
-  c.font = '600 11px "Space Grotesk",sans-serif'; c.fillStyle = '#888'; c.textBaseline = 'top'; c.textAlign = 'right'; c.fillText('בפועל', xn - 6, a.top + 4); c.textAlign = 'left'; c.fillText('תחזית', xn + 6, a.top + 4);
+  c.font = '600 11px Heebo,sans-serif'; c.fillStyle = TK('--m'); c.textBaseline = 'top'; c.textAlign = 'right'; c.fillText('בפועל', xn - 6, a.top + 4); c.textAlign = 'left'; c.fillText('תחזית', xn + 6, a.top + 4);
   c.restore();
 } };
 const lowY = Math.min(...histData.filter(v => v != null), noChange.out[35][1], P.limit ? -P.limit : 0) - 12000;
 const projChart = new Chart(document.getElementById('projChart'), {
   type: 'line', plugins: [guides, exitMark],
   data: { labels, datasets: [
-    { label: 'בפועל', data: histData, borderColor: '#9aa4ad', backgroundColor: '#9aa4ad', borderWidth: 3, pointRadius: 3, tension: .1, spanGaps: true },
-    { label: 'בלי שינוי בהרגלים', data: series(noChange), borderColor: '#f87171', borderWidth: 2.5, pointRadius: 0, tension: .1 },
-    { label: 'אם עומדים בדרך החדשה', data: [], borderColor: '#60a5fa', borderWidth: 2.5, pointRadius: 0, tension: .1, borderDash: [7, 4] },
-  ].concat(P.limit ? [{ label: 'המסגרת', data: keys.map(() => -P.limit), borderColor: 'rgba(250,204,21,.7)', borderWidth: 1.2, pointRadius: 0, borderDash: [3, 4] }] : []) },
+    { label: 'בפועל', data: histData, borderColor: TK('--m'), backgroundColor: TK('--m'), borderWidth: 3, pointRadius: 3, tension: .1, spanGaps: true },
+    { label: 'בלי שינוי בהרגלים', data: series(noChange), borderColor: TK('--expense'), borderWidth: 2.5, pointRadius: 0, tension: .1 },
+    { label: 'אם עומדים בדרך החדשה', data: [], borderColor: TK('--net'), borderWidth: 2.5, pointRadius: 0, tension: .1, borderDash: [7, 4] },
+  ].concat(P.limit ? [{ label: 'המסגרת', data: keys.map(() => -P.limit), borderColor: TK('--warn'), borderWidth: 1.2, pointRadius: 0, borderDash: [3, 4] }] : []) },
   options: { responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', intersect: false },
     plugins: { legend: { display: false }, tooltip: { callbacks: { label: c => c.raw == null ? '' : ` ${c.dataset.label}: ${c.raw < 0 ? '−' : ''}${fmt(c.raw)}` } } },
-    scales: { x: { grid: { display: false }, ticks: { color: '#888', font: { size: 10 }, maxTicksLimit: 8 } },
-      y: { min: Math.floor(lowY / 10000) * 10000, grid: { color: 'rgba(255,255,255,.05)' }, ticks: { color: '#888', font: { size: 10 }, callback: v => '‪' + (v < 0 ? '−' : '') + Math.abs(v / 1000) + 'k‬' } } } }
+    scales: { x: { grid: { display: false }, ticks: { color: TK('--m'), font: { size: 10 }, maxTicksLimit: 8 } },
+      y: { min: Math.floor(lowY / 10000) * 10000, grid: { color: TK('--bo') }, ticks: { color: TK('--m'), font: { size: 10 }, callback: v => '‪' + (v < 0 ? '−' : '') + Math.abs(v / 1000) + 'k‬' } } } }
 });
 
 const exitTxt = e => e ? mFull(e) : 'לא בתוך 5 שנים';
@@ -482,7 +485,7 @@ document.getElementById('scenNote').innerHTML = `איך קוראים: הגרף �
 const mtdBox = document.getElementById('mtdBox');
 let mtdStatus = null, discStatus = null;
 if (L && L.cats && L.as_of) {
-  const dd = new Date(L.as_of), dim = new Date(dd.getFullYear(), dd.getMonth() + 1, 0).getDate();
+  const dd = ld(L.as_of), dim = new Date(dd.getFullYear(), dd.getMonth() + 1, 0).getDate();
   const f = Math.max(dd.getDate() / dim, .1);
   const ph = phaseOf(L.month);
   const capOf = c => WF.capIn(c, ph.id);
