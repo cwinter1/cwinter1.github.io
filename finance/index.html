@@ -15,14 +15,15 @@
   <h1>כלכלת המשפחה</h1>
   <div class="lead" id="lead">טוען נתונים…</div>
 
-  <div class="grid g6" id="kpis"></div>
+  <div class="card2 nd" id="hero" hidden></div>
+  <div class="grid g4" id="kpis"></div>
 
   <div class="sec"><h2>מה התעדכן</h2><span class="hint" id="hUPD"></span></div>
   <div class="card2" id="upd"></div>
 
   <div class="sec"><h2>הכנסות מול הוצאות</h2><span class="hint" id="hIE"></span></div>
   <div class="card2"><div class="chartbox"><canvas id="cIE"></canvas></div>
-    <div class="legend"><span><i style="background:var(--income)"></i>הכנסה קבועה</span><span><i style="background:var(--expense)"></i>הוצאות</span><span><i style="background:var(--net)"></i>מאזן החודש</span><span><i style="background:var(--m);opacity:.5"></i>חודש חלקי (חסר מידע)</span></div>
+    <div class="legend"><span><i style="background:var(--income)"></i>הכנסה קבועה</span><span><i style="background:var(--expense)"></i>הוצאות</span><span><i style="background:var(--net)"></i>מאזן החודש</span><span><i class="pm" style="background-color:var(--e);border:1px solid var(--m)"></i>חודש חלקי (חסר מידע)</span></div>
     <div class="note" style="margin-top:12px" id="nIE"></div></div>
 
   <div class="sec"><h2>מאזן חודשי</h2><span class="hint">בשקלים ובאחוזים מההכנסה. חודש חלקי מסומן, כי חסר בו מידע</span></div>
@@ -113,8 +114,21 @@ WF.boot(function (D) {
   var bal = inc - exp, lm = last3.length ? WF.mShort(last3[0].m) + '–' + WF.mShort(last3[last3.length - 1].m) : '';
   function kpi(k, v, d, cls) { return '<div class="kpi2"><div class="k">' + k + '</div><div class="v ' + (cls || '') + '">' + v + '</div><div class="d">' + (d || '') + '</div></div>'; }
   var html = '';
-  html += kpi('יתרת הבנק', po.bank != null ? WF.k(po.bank) : '—', po.limit ? 'מסגרת ' + WF.k(po.limit, 0) + ' · פנוי ' + WF.k(po.headroom) : '', 'neg');
-  html += kpi('חוב נטו', po.net != null ? WF.k(po.net) : '—', 'אחרי כרטיסים שטרם חויבו', 'neg');
+  // hero: net debt against the start of the month (the bank balance alone jumps when the cards are billed)
+  (function () {
+    if (po.net == null) return;
+    var ym = (live && live.month) || (po.as_of || '').slice(0, 7), ser = po.series || [], startNet = null;
+    for (var i = 0; i < ser.length; i++) { if (ser[i][0].slice(0, 7) < ym) startNet = ser[i][2]; }          // the last point before this month
+    if (startNet == null) { var inM = ser.filter(function (p) { return p[0].slice(0, 7) === ym; }); if (inM.length) startNet = inM[0][2]; }
+    var chg = startNet == null ? '' : (function () { var d = po.net - startNet; if (Math.abs(d) < 1) return '<div class="chg">ללא שינוי מתחילת החודש</div>';
+      return '<div class="chg ' + (d < 0 ? 'up' : 'dn') + '">' + (d < 0 ? '▲ החוב גדל ב-' : '▼ החוב קטן ב-') + WF.ilsText(Math.abs(d)) + ' מתחילת החודש</div>'; })();
+    var side = (po.limit ? 'מסגרת <b class="num">' + WF.ilsText(po.limit) + '</b> · פנוי <b class="num">' + WF.ilsText(po.headroom) + '</b><br>' : '') +
+      (po.bank != null ? 'יתרת הבנק <b class="num">' + WF.ilsText(po.bank) + '</b> (זזה כשהכרטיסים מחויבים)<br>' : '') +
+      (po.unbilled != null ? 'כרטיסים שטרם חויבו <b class="num">' + WF.ilsText(po.unbilled) + '</b>' : '');
+    var box = document.getElementById('hero');
+    box.innerHTML = '<div><div class="lbl">חוב נטו</div><div class="big">' + WF.k(po.net) + '</div>' + chg + '</div><div class="side">' + side + '</div>';
+    box.hidden = false;
+  })();
   html += kpi('הכנסה בחודש', WF.k(inc), 'ממוצע ' + lm, 'pos');
   html += kpi('הוצאה בחודש', WF.k(exp), 'ממוצע ' + lm, 'neg');
   html += kpi('מאזן בחודש', (bal >= 0 ? '+' : '') + WF.k(bal), bal >= 0 ? 'מרוויחים יותר ממה שמוציאים' : 'מוציאים יותר ממה שנכנס', bal >= 0 ? 'pos' : 'neg');
@@ -125,7 +139,8 @@ WF.boot(function (D) {
   var shown = H.filter(function (m) { return m.q !== 'cards' && m.q !== 'live'; });
   var labs = shown.map(function (m) { return WF.mShort(m.m); });
   var cs = { inc: WF.css('--income'), exp: WF.css('--expense'), net: WF.css('--net'), mut: WF.css('--m') };
-  function alpha(m, col) { return m.q === 'full' ? col : col + '66'; }
+  function stripes(col) { var c = document.createElement('canvas'); c.width = c.height = 8; var x = c.getContext('2d'); x.fillStyle = col + '33'; x.fillRect(0, 0, 8, 8); x.strokeStyle = col; x.lineWidth = 2; x.beginPath(); x.moveTo(-1, 9); x.lineTo(9, -1); x.stroke(); return x.createPattern(c, 'repeat') || col + '66'; }
+  function alpha(m, col) { return m.q === 'full' ? col : stripes(col); }
   new Chart(document.getElementById('cIE'), {
     data: { labels: labs, datasets: [
       { type: 'bar', label: 'הכנסה קבועה', data: shown.map(function (m) { return m.inc; }), backgroundColor: shown.map(function (m) { return alpha(m, cs.inc); }), borderRadius: 4, order: 2 },
@@ -140,7 +155,7 @@ WF.boot(function (D) {
   document.getElementById('hIE').textContent = shown.length ? WF.mShort(shown[0].m) + ' עד ' + WF.mShort(shown[shown.length - 1].m) : '';
   document.getElementById('nIE').innerHTML = '<b>' + wr + ' מתוך ' + fullShown.length + ' חודשים מלאים</b> הסתיימו במינוס. ' +
     'ההכנסה כוללת משכורות וקצבאות קבועות; כסף חד-פעמי (החזרים, משיכות מחיסכון, הלוואות) לא נספר כהכנסה. ' +
-    'חודשים בצבע בהיר חסר בהם מידע (למשל אוקטובר 2025: דף הבנק מתחיל ב-9 לחודש).';
+    'חודשים עם פסים חסר בהם מידע (למשל אוקטובר 2025: דף הבנק מתחיל ב-9 לחודש).';
 
   // monthly balance table: amount and percentage
   (function () {
@@ -174,8 +189,9 @@ WF.boot(function (D) {
   }
 
   // chart 3: composition by group
-  var groups = ['fixed', 'living', 'flex', 'travel'], gcol = { fixed: '#8b95a1', living: '#3fb88f', flex: '#a08df0', travel: '#2fb3d1' };
   var gm = H.filter(function (m) { return m.q === 'full' || m.q === 'partial'; });
+  var groups = ['fixed', 'living', 'flex', 'travel'], gcol = { fixed: '#8b95a1', living: '#3fb88f', flex: '#a08df0', travel: '#2fb3d1', refund: '#c9ced6' };
+  if (gm.some(function (m) { return m.cats.refunds; })) groups.push('refund');
   var gvals = groups.map(function (g) { return gm.map(function (m) { return Object.keys(m.cats).reduce(function (s, c) { return s + (WF.group(c) === g ? m.cats[c] : 0); }, 0); }); });
   var gtot = gm.map(function (m, j) { return gvals.reduce(function (s, a) { return s + a[j]; }, 0); });
   var pctLabels = { id: 'pctLabels', afterDatasetsDraw: function (ch) {
@@ -191,7 +207,7 @@ WF.boot(function (D) {
   new Chart(document.getElementById('cGR'), {
     plugins: [pctLabels],
     type: 'bar',
-    data: { labels: gm.map(function (m) { return WF.mShort(m.m); }), datasets: groups.map(function (g) {
+    data: { labels: gm.map(function (m) { return WF.mShort(m.m) + (m.q === 'partial' ? '*' : ''); }), datasets: groups.map(function (g) {
       return { label: WF.GROUPS[g], backgroundColor: gcol[g], borderRadius: 2, stack: 's', data: gm.map(function (m) {
         return Object.keys(m.cats).reduce(function (s, c) { return s + (WF.group(c) === g ? m.cats[c] : 0); }, 0); }) };
     }) },
@@ -200,7 +216,7 @@ WF.boot(function (D) {
       scales: { x: { stacked: true, grid: { display: false } }, y: { stacked: true, ticks: { callback: function (v) { return WF.k(v, 0); } }, grid: { color: WF.css('--bo') } } } }
   });
   var gall = gtot.reduce(function (s, x) { return s + x; }, 0);
-  document.getElementById('lGR').innerHTML = groups.map(function (g, i) { var sh = gall ? gvals[i].reduce(function (s, x) { return s + x; }, 0) / gall * 100 : 0; return '<span><i style="background:' + gcol[g] + '"></i>' + WF.GROUPS[g] + ' · ' + Math.round(sh) + '%</span>'; }).join('');
+  document.getElementById('lGR').innerHTML = (gm.some(function (m) { return m.q === 'partial'; }) ? '<span><span class="pmk">*</span> חודש חלקי, חסר בו מידע</span>' : '') + groups.map(function (g, i) { var sh = gall ? gvals[i].reduce(function (s, x) { return s + x; }, 0) / gall * 100 : 0; return '<span><i style="background:' + gcol[g] + '"></i>' + WF.GROUPS[g] + ' · ' + Math.round(sh) + '%</span>'; }).join('');
 
   // what changed: this month so far vs the average of the last 3 full months (pro-rated to today)
   var a = solid.slice(-3), mv = [];
@@ -236,6 +252,7 @@ WF.boot(function (D) {
       (live.pace && bud2 ? '<div class="note" style="margin-top:10px">התקציב לחודש ' + WF.ilsText(bud2) + ' · ' + (live.pace > bud2 ? 'חריגה צפויה של ' + WF.ilsText(live.pace - bud2) : 'צפוי להישאר בתקציב') + '. הצפי הוא מה שהוצאתם עד היום, ועוד מה שבדרך כלל מגיע אחרי היום הזה בחודש' + (live.pace_n ? ' (לפי ' + live.pace_n + ' החודשים האחרונים)' : '') + '. הוצאות קבועות יורדות בתחילת החודש, ולכן קו ישר היה מעריך יותר מדי.</div>' : '');
   }
 
+  var box_note = '';
   // ---- layered cash flow: income, then what each layer takes, down to what is left (average of the plan's base months) ----
   (function () {
     var P = D.od_plan || {}, ms = (P.base_months || []), byM = {}; H.forEach(function (m) { byM[m.m] = m; });
@@ -247,15 +264,22 @@ WF.boot(function (D) {
       { n: 'ילדים ובית ספר', cats: ['kids_activities', 'school', 'education'], col: '#5c8df0' },
       { n: 'מחיה שוטפת', cats: ['groceries', 'health', 'fuel', 'transport'], col: '#3fb88f' },
       { n: 'גמישות', cats: ['clothing', 'shopping', 'restaurants', 'entertainment', 'subscriptions', 'transfers', 'other', 'cash', 'savings', 'unclassified'], col: '#a08df0' },
-      { n: 'נסיעות וקייטנות', cats: ['travel', 'camps'], col: '#2fb3d1' }];
+      { n: 'נסיעות וקייטנות', cats: ['travel', 'camps'], col: '#2fb3d1' },
+      { n: 'החזרים', cats: ['refunds'], col: '#8b95a1', opt: true }];
+    // safety net: a category no layer lists (a new one) goes into a last layer, so the chart always adds up to the real spending
+    var listed = {}; LAY.forEach(function (l) { l.cats.forEach(function (c) { listed[c] = 1; }); });
+    var extra = {}; base.forEach(function (m) { Object.keys(m.cats || {}).forEach(function (c) { if (!listed[c]) extra[c] = 1; }); });
+    if (Object.keys(extra).length) LAY.push({ n: 'שאר הקטגוריות', cats: Object.keys(extra), col: '#777f89', opt: true });
     var inc = WF.avg(base.map(function (m) { return m.inc; }));
     var capOf = {}, phNow = WF.phaseOf(P, (live && live.month) || new Date().toISOString().slice(0, 7)); (P.caps || []).forEach(function (c) { capOf[c.cat] = WF.capIn(c, phNow ? phNow.id : 1); });
     var rows = LAY.map(function (l) {
       var v = WF.avg(base.map(function (m) { return l.cats.reduce(function (s, c) { return s + (m.cats[c] || 0); }, 0); }));
       var cap = l.cats.reduce(function (s, c) { return s + (capOf[c] || 0); }, 0);
-      return { n: l.n, v: v, cap: cap, col: l.col };
-    });
+      return { n: l.n, v: v, cap: cap, col: l.col, opt: l.opt };
+    }).filter(function (r) { return !(r.opt && Math.abs(r.v) < 1); });
     var spent = rows.reduce(function (s, r) { return s + r.v; }, 0), rest = inc - spent, run = inc;
+    var realExp = WF.avg(base.map(function (m) { return m.exp; })), gap = spent - realExp;      // the layers must add up to the real spending
+    if (Math.abs(gap) > Math.max(50, realExp * 0.01)) box_note = '<div class="note" style="margin-top:12px">שים לב: סכום השכבות שונה מההוצאות בפועל ב-' + WF.ilsText(Math.abs(gap)) + '.</div>';
     var labs = ['הכנסה'].concat(rows.map(function (r) { return r.n; })).concat([rest >= 0 ? 'נשאר' : 'חסר']);
     var pts = [[0, inc]], cols = [WF.css('--income')];
     rows.forEach(function (r) { pts.push([run - r.v, run]); run -= r.v; cols.push(r.col); });
@@ -273,6 +297,7 @@ WF.boot(function (D) {
     rows.forEach(function (r) { t += '<tr><td><span class="dot" style="background:' + r.col + '"></span>' + r.n + '</td><td class="n">' + WF.ilsText(r.v) + '</td><td class="n">' + WF.pct(inc ? r.v / inc * 100 : 0) + '</td><td class="n hs">' + (r.cap ? WF.ilsText(r.cap) : '—') + '</td></tr>'; });
     t += '<tr style="font-weight:800"><td>' + (rest >= 0 ? 'נשאר' : 'חסר') + '</td><td class="n ' + (rest >= 0 ? 'pos' : 'neg') + '">' + (rest >= 0 ? '+' : '') + WF.ilsText(rest) + '</td><td class="n ' + (rest >= 0 ? 'pos' : 'neg') + '">' + WF.pct(inc ? rest / inc * 100 : 0) + '</td><td class="n hs"></td></tr>';
     document.getElementById('tWF').innerHTML = t;
+    if (box_note) document.getElementById('tWF').parentNode.insertAdjacentHTML('beforeend', box_note);
   })();
 
   // ---- upcoming commitments and trips, and how far the net debt is from the plan's gate ----
