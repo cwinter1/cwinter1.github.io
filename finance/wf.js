@@ -270,3 +270,12 @@
     mShort: mShort, mLong: mLong, sum: sum, avg: avg, median: median, slope: slope, spark: spark, months: months, solid: solid,
     nav: nav, boot: boot, banner: banner, rate: rate, chartDefaults: chartDefaults, css: css, n0: n0 };
 })();
+
+/* If the chart library did not load (offline, blocked CDN), a chart is replaced by a short note and the rest of the page keeps working. */
+if (typeof window.Chart === 'undefined') {
+  window.Chart = function (canvas) {
+    try { var box = canvas && canvas.parentNode; if (box) box.innerHTML = '<div class="empty">הגרף לא נטען. הטבלאות והמספרים בדף תקינים.</div>'; } catch (e) {}
+    this.destroy = function () {}; this.update = function () {};
+  };
+  window.Chart.register = function () {}; window.Chart.defaults = { font: {}, plugins: { legend: {}, tooltip: {} }, scale: {} };
+}
