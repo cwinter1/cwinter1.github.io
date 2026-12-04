@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>מה התעדכן — כלכלת המשפחה</title>
+<script src="auth.js"></script>
+<link rel="stylesheet" href="wf.css">
+<script src="wf.js"></script>
+</head>
+<body>
+<nav id="wfnav"></nav>
+<div class="page">
+  <h1>מה התעדכן</h1>
+  <div class="lead" id="lead">טוען נתונים…</div>
+  <div id="runs"></div>
+  <div class="note" id="foot" style="margin-top:16px"></div>
+</div>
+<script>
+WF.nav('updates.html');
+WF.boot(function (D) {
+  var runs = D.daily || [], box = document.getElementById('runs');
+  function dm(iso) { return iso ? iso.slice(8) + '.' + iso.slice(5, 7) : ''; }
+  function mv(label, a, b, debt) {
+    if (a == null || b == null) return '';
+    var d = b - a;
+    if (Math.abs(d) < 1) return '<div class="note">' + label + ': ' + WF.ilsText(debt ? -b : b) + ' · בלי שינוי</div>';
+    var worse = debt ? d < 0 : d > 0;
+    return '<div class="note">' + label + ': ' + WF.ilsText(debt ? -a : a) + ' ← ' + WF.ilsText(debt ? -b : b) +
+      ' · <span class="' + (worse ? 'neg' : 'pos') + '">' + (worse ? 'עלה' : 'ירד') + ' ב-' + WF.ilsText(Math.abs(d)) + '</span></div>';
+  }
+  function tr(r) {
+    var inc = r[5] === 'income', pend = r[6] === 'P', cat = r[2] && r[2] !== 'unclassified';
+    return '<tr><td class="n" style="white-space:nowrap;color:var(--m)">' + dm(r[1]) + '</td><td>' + WF.esc(r[3]) + (pend ? ' <span class="tag">ממתין</span>' : '') +
+      '</td><td><span class="dot" style="background:' + WF.color(inc ? 'income' : r[2]) + '"></span>' + WF.esc(inc ? 'הכנסה' : cat ? WF.name(r[2]) : 'ללא קטגוריה') +
+      '</td><td class="n ' + (inc ? 'pos' : '') + '">' + (inc ? '+' : '') + WF.ilsText(r[4]) + '</td></tr>';
+  }
+  if (!runs.length) {
+    document.getElementById('lead').textContent = 'עוד אין רישום של עדכונים. הוא יופיע אחרי העדכון הבא.';
+    return;
+  }
+  var e0 = runs[0];
+  document.getElementById('lead').textContent = 'העדכון האחרון: ' + dm(e0.on) + (e0.through ? ' · נתונים עד ' + dm(e0.through) : '') +
+    '. כאן מופיע מה הגיע בכל עדכון ואיך זזו החוב והצפי.';
+  box.innerHTML = runs.map(function (e, i) {
+    var h = '<div class="sec"><h2>עדכון ' + dm(e.on) + (i === 0 ? ' · האחרון' : '') + '</h2><span class="hint">' + (e.through ? 'נתונים עד ' + dm(e.through) : '') + '</span></div><div class="card2">';
+    h += '<div style="font-weight:700;margin-bottom:6px">' + (e.n ? 'נוספו ' + e.n + ' חיובים והכנסות' + (e.unclassified ? ' · ' + e.unclassified + ' בלי קטגוריה' : '') : 'לא נוספו חיובים חדשים') + '</div>';
+    h += mv('חוב נטו', e.net_before, e.net_after, true) + mv('צפי להוצאות לסוף החודש', e.pace_before, e.pace_after, false);
+    if (e.rows && e.rows.length) h += '<div class="scroll-x" style="margin-top:8px"><table class="tb">' + e.rows.map(tr).join('') + '</table></div>';
+    if (e.rows && e.n > e.rows.length) h += '<div class="note" style="margin-top:6px">מוצגים ' + e.rows.length + ' מתוך ' + e.n + '.</div>';
+    return h + '</div>';
+  }).join('');
+  document.getElementById('foot').textContent = 'הרישום שומר את ' + runs.length + ' העדכונים האחרונים. חיוב שממתין בבנק או בכרטיס מסומן "ממתין".';
+});
+</script>
+</body>
+</html>
