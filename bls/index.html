@@ -4799,6 +4799,7 @@ window.BLS_CARDS = {
   BD.topics.sort(function (x, y) { return TORDER.indexOf(x.id) - TORDER.indexOf(y.id); });
   var KINDS = { ch1: { n: 28, title: 'מבחן פרק 1' }, ch2: { n: 28, title: 'מבחן פרק 2' }, ch3: { n: 28, title: 'מבחן פרק 3' }, ch4: { n: 28, title: 'מבחן פרק 4' }, ch5: { n: 28, title: 'מבחן פרק 5' }, final45: { n: 36, title: 'מבחן מסכם: פרקים 4 ו-5' }, final: { n: 36, title: 'מבחן מסכם' } };
   var PASS = 0.8;
+  KINDS.mistakes = { n: 28, title: 'מבחן טעויות' }; /* only questions answered wrong before; not counted as 'seen' for the other exams */
   var B = { topics: {} };
   var bs = { screen: 'home' };
   var bDirty = false, bTimer = null;
@@ -4889,11 +4890,13 @@ window.BLS_CARDS = {
       [1, 2, 3, 4, 5].map(function (ch) { var mq = chPool(ch).filter(function (q) { return (tp(q.id.charAt(0)).missed || []).indexOf(q.id) >= 0; }).length; return '<button type="button" class="bbtn" data-b="chprac" data-ch="' + ch + '"><b>תרגול פרק ' + ch + ' (20 שאלות)</b><small>' + chPool(ch).length + ' שאלות בפרק' + (mq ? ' · ' + mq + ' לתיקון' : '') + '</small></button>'; }).join('') +
       '</div></div>';
     h += '<div class="card bcard"><h2>מבחנים מלאים</h2><p class="bsub">בלי משוב אחרי כל שאלה. התוצאות והתיקונים בסוף. אפשר לעשות כמה מבחנים ביום. בכל מבחן נבחרות קודם שאלות שעוד לא נראו במבחן קודם.</p>' + (due ? '<p class="bfb bad">עוד ימים ספורים: כדאי לעשות עכשיו מבחן מסכם מלא.</p>' : '') + '<div class="blist">' +
+      (missedQs().length ? '<button type="button" class="bbtn" data-b="exam" data-kind="mistakes"><b>מבחן טעויות (' + Math.min(KINDS.mistakes.n, missedQs().length) + ' שאלות)</b><small>' + missedQs().length + ' שאלות שטעית בהן · ' + best('mistakes') + '</small></button>' : '') +
       '<button type="button" class="bbtn" data-b="exam" data-kind="final"><b>מבחן מסכם: פרקים 1, 2 ו-3 (' + KINDS.final.n + ' שאלות)</b><small>' + best('final') + ' · 12 שאלות מכל פרק</small></button>' +
       '<button type="button" class="bbtn" data-b="exam" data-kind="final45"><b>מבחן מסכם: פרקים 4 ו-5 (' + KINDS.final45.n + ' שאלות)</b><small>' + best('final45') + ' · 18 שאלות מכל פרק</small></button>' +
       [1, 2, 3, 4, 5].map(function (ch) { return '<button type="button" class="bbtn" data-b="exam" data-kind="ch' + ch + '"><b>מבחן פרק ' + ch + ' (' + KINDS['ch' + ch].n + ' שאלות)</b><small>' + best('ch' + ch) + ' · ' + un(ch) + '</small></button>'; }).join('') +
       '</div></div>';
     h += attemptsCard();
+    h += progressCard();
     h += '<div class="card bcard"><h2>נושאים</h2><div class="blist">';
     var lastCh = 0;
     BD.topics.forEach(function (t) {
@@ -4981,7 +4984,7 @@ window.BLS_CARDS = {
     bs.order = queue.length ? shuffle(queue[0].o.map(function (_, i) { return i; })) : [];
   }
   /* Questions seen in earlier full exams (each exam attempt stores its question ids). */
-  function seenMap() { var m = {}; (B.exams || []).forEach(function (e) { (e.q || []).forEach(function (id) { m[id] = (m[id] || 0) + 1; }); }); return m; }
+  function seenMap() { var m = {}; (B.exams || []).forEach(function (e) { if (e.k === 'mistakes') return; (e.q || []).forEach(function (id) { m[id] = (m[id] || 0) + 1; }); }); return m; }
   /* Random order, but questions you saw least in earlier exams come first. */
   function pref(arr, sm) { return shuffle(arr).sort(function (x, y) { return (sm[x.id] || 0) - (sm[y.id] || 0); }); }
   function sampleMix(pool, n) {
@@ -5004,6 +5007,7 @@ window.BLS_CARDS = {
   function chPool(ch) { var pool = []; BD.topics.forEach(function (t) { if (t.ch === ch) pool = pool.concat(allQs(t)); }); return pool; }
   function buildExam(kind) {
     var n = KINDS[kind].n;
+    if (kind === 'mistakes') return shuffle(missedQs()).slice(0, n);
     if (kind === 'final') {
       var per = n / 3, out = [];
       [1, 2, 3].forEach(function (ch) { out = out.concat(sampleMix(chPool(ch), per)); });
@@ -5030,6 +5034,21 @@ window.BLS_CARDS = {
         h += '<div class="batt ' + (p >= PASS * 100 ? 'ok' : 'bad') + '"><span class="battt">' + (e.t || '') + '</span><b>' + nm + '</b><span>' + e.s + ' מתוך ' + e.n + '</span><strong>' + p + '%</strong><em>' + (p >= PASS * 100 ? 'עבר' : 'לא עבר') + '</em></div>';
       });
       h += '</div>';
+    });
+    return h + '</div>';
+  }
+  function progressCard() {
+    var kinds = {};
+    (B.exams || []).forEach(function (e) { (kinds[e.k] = kinds[e.k] || []).push(Math.round(e.s / e.n * 100)); });
+    var ks = Object.keys(kinds).filter(function (k) { return kinds[k].length >= 2; });
+    if (!ks.length) return '';
+    var avg = function (a) { return a.reduce(function (x, y) { return x + y; }, 0) / a.length; };
+    var h = '<div class="card bcard"><h2>התקדמות לאורך זמן</h2><p class="bsub">הציון בכל ניסיון, מהישן לחדש (עד 12 אחרונים). השינוי משווה את הממוצע של הניסיונות האחרונים לראשונים.</p>';
+    ks.forEach(function (k) {
+      var a = kinds[k], m = Math.min(3, Math.floor(a.length / 2));
+      var d = Math.round(avg(a.slice(-m)) - avg(a.slice(0, m)));
+      h += '<div class="bprg"><div class="bprgh"><b>' + (KINDS[k] || { title: k }).title + '</b><em class="' + (d > 0 ? 'up' : d < 0 ? 'down' : '') + '">' + (d > 0 ? '▲ +' : d < 0 ? '▼ ' : '▬ ') + d + ' נק׳</em></div><small>' + a.length + ' ניסיונות · ראשון ' + a[0] + '% · אחרון ' + a[a.length - 1] + '% · מיטבי ' + Math.max.apply(null, a) + '%</small><div class="bbars">' +
+        a.slice(-12).map(function (v) { return '<i class="' + (v >= PASS * 100 ? 'ok' : 'bad') + '" style="height:' + Math.max(4, Math.round(v * 0.5)) + 'px" title="' + v + '%"></i>'; }).join('') + '</div></div>';
     });
     return h + '</div>';
   }
@@ -5105,6 +5124,7 @@ window.BLS_CARDS = {
     else if (a === 'item') { bs = { screen: 'item', tid: bs.tid, iid: t.dataset.iid, step: 0 }; }
     else if (a === 'next') { bs.step++; if (bs.step === 2) { var tt = topicOf(bs.tid), it = itemOf(tt, bs.iid); startQueue(it.qs.slice(), 'item', bs.tid, 'item'); } }
     else if (a === 'prev') { if (bs.step > 0) bs.step--; else bs = { screen: 'topic', tid: bs.tid }; }
+    else if (a === 'exam' && t.dataset.kind === 'mistakes' && !missedQs().length) { /* nothing to retest */ }
     else if (a === 'exam') { startQueue(buildExam(t.dataset.kind), 'exam', '', 'play'); bs.examKind = t.dataset.kind; bs.wrong = []; }
     else if (a === 'examnext' && bs.picks.length) {
       gradeExam(); bs.qi++; bs.picks = [];
