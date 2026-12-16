@@ -118,6 +118,33 @@ WF.boot(function (D) {
         '<div class="dn">יצאו ' + WF.ilsText(ws) + ' מתוך ' + WF.ilsText(wcap) + ' מאז יום ראשון ' + dm(from) + '. בלי יתרה משבועות קודמים.</div></summary><div class="dmore">' + tx(wk, true) + '</div></details>';
     }
   }
+  // Monthly payments that were charged last month and not yet this month (subscriptions, and fixed health items such as a gym).
+  if (through) {
+    var pd = new Date(+month.slice(0, 4), +month.slice(5, 7) - 2, 1), prev = iso(pd).slice(0, 7);
+    var key = function (s) { return String(s).toLowerCase().replace(/[^a-zא-ת]+/g, ''); };
+    var due = [], seen = {};
+    all.forEach(function (c) {
+      if (c[0].slice(0, 7) !== prev || c[1] !== 'subscriptions' || !(c[3] > 0)) return;
+      var near = function (x) { return key(x[2]) === key(c[2]) && Math.abs(x[3] - c[3]) <= c[3] * 0.15; };
+      if (mtd.some(near)) return;
+      var id = key(c[2]) + '|' + Math.round(c[3]);
+      if (!seen[id]) due.push(seen[id] = { name: c[2], amount: c[3], day: +c[0].slice(8) });
+      else seen[id].day = Math.max(seen[id].day, +c[0].slice(8));
+    });
+    ((D.recurring || {}).items || []).forEach(function (it) {
+      var m = it.m || {};
+      if (it.group !== 'health' || it.variable || it.annual || !(m[prev] > 0) || m[month]) return;
+      var hit = all.filter(function (c) { return c[0].slice(0, 7) === prev && c[1] === 'health' && Math.round(c[3]) === Math.round(m[prev]); })[0];
+      due.push({ name: it.name, amount: m[prev], day: hit ? +hit[0].slice(8) : 0 });
+    });
+    if (due.length) {
+      due.sort(function (x, y) { return x.day - y.day; });
+      h += '<details class="dc" open><summary><div class="dk">עוד לא שולם החודש</div><div class="dbig">' + num(WF.ilsText(due.reduce(function (t, d) { return t + d.amount; }, 0))) + '</div>' +
+        '<div class="dn">לפי החודש שעבר. התאריכים משוערים.</div></summary><div class="dmore"><div class="tx">' + due.map(function (d) {
+          return '<div><time class="num">' + (d.day ? dm(month + '-' + ('0' + Math.min(d.day, dim)).slice(-2)) : '?') + '</time><bdi>' + WF.esc(d.name) + ' <em>· טרם שולם</em></bdi>' + WF.ils(d.amount) + '</div>';
+        }).join('') + '</div></div></details>';
+    }
+  }
   document.getElementById('out').innerHTML = h;
 });
 </script>
