@@ -150,7 +150,7 @@
   function months() { return (window.DATA && DATA.history && DATA.history.months) || []; }
   function solid() { return months().filter(function (m) { return m.q === 'full'; }); }
 
-  var NAV = [['index.html', 'תמונת מצב'], ['month.html', 'חודש'], ['week.html', 'שבוע'], ['trends.html', 'מגמות'],
+  var NAV = [['index.html', 'היום'], ['dashboard.html', 'כל הפרטים'], ['month.html', 'חודש'], ['week.html', 'שבוע'], ['trends.html', 'מגמות'],
              ['overdraft.html', 'יציאה מהמינוס'], ['budget.html', 'תקציב'], ['budget-monthly.html', 'תשלומים קבועים'], ['updates.html', 'מה התעדכן']];
   function nav(active) {
     var el = document.getElementById('wfnav'); if (!el) return;
