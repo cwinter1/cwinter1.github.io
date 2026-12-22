@@ -389,8 +389,8 @@
   };
 
   /* ---------- state ---------- */
-  var S = { best: {}, seen: {}, ticks: {}, due: {} };
-  try { var saved = JSON.parse(localStorage.getItem(LS)); if (saved) S = { best: saved.best || {}, seen: saved.seen || {}, ticks: saved.ticks || {}, due: saved.due || {} }; } catch (e) {}
+  var S = { best: {}, seen: {}, ticks: {}, due: {}, last: {}, exams: [] };
+  try { var saved = JSON.parse(localStorage.getItem(LS)); if (saved) S = { best: saved.best || {}, seen: saved.seen || {}, ticks: saved.ticks || {}, due: saved.due || {}, last: saved.last || {}, exams: saved.exams || [] }; } catch (e) {}
   function save() { try { localStorage.setItem(LS, JSON.stringify(S)); } catch (e) {} }
 
   /* topic 'O' (external sources, 24 q) is excluded: not course material; see notes/quarantine-external-topic-O.json. The published artifact still carries it in BLS_DATA until its index.html is patched. */
@@ -511,7 +511,12 @@
     both('details summary h2', 'margin:0;font-size:17px') + both('details summary h3', 'margin:0;font-size:17px') +
     both('.xs .xl', 'align-self:stretch;min-height:56px') + both('.xs .xb', 'padding:0 12px 12px') +
     '#pb-shortcut{display:flex;flex-direction:column;gap:10px}#pb-shortcut .pbin{display:flex;flex-direction:column;gap:12px;padding-top:10px}';
-  style.textContent += '#view-partb .bsrc{font-size:13px;color:var(--muted);margin:6px 0 0}';
+  style.textContent += '#view-partb .bsrc{font-size:13px;color:var(--muted);margin:6px 0 0}' +
+    '#view-partb .pbrow{display:flex;justify-content:space-between;gap:10px;align-items:baseline;margin:10px 0 4px;font-size:15px}#view-partb .pbrow b{text-align:left;white-space:normal}' +
+    '#view-partb .pbbar{display:block;height:8px;background:var(--line);border-radius:6px;overflow:hidden}#view-partb .pbbar i{display:block;height:100%;background:var(--ok)}' +
+    '#view-partb .pbok{color:var(--ok)}#view-partb .pbbad{color:var(--warn)}#view-partb details.pbtop{margin-top:12px;border-top:1px solid var(--line)}' +
+    '#view-partb .pbt{display:grid;grid-template-columns:1fr auto;gap:2px 10px;width:100%;text-align:right;background:none;border:0;border-top:1px solid var(--line);padding:8px 0;color:inherit;font:inherit;cursor:pointer}' +
+    '#view-partb .pbt small{color:var(--muted);font-size:12px}#view-partb .pbt .pbbar{grid-column:1/-1}#view-partb .pbt b{font-size:16px}#view-partb .pbweak b,#view-partb .pbweak span{color:var(--warn)}';
   document.head.appendChild(style);
 
   var tab = document.createElement('button');
@@ -547,10 +552,45 @@
   window.addEventListener('hashchange', function () { view.hidden = true; tab.setAttribute('aria-selected', 'false'); });
 
   /* ---------- screens ---------- */
+  /* ---------- progress, from what this page stores on the device (seen, last answer, misses due, mock exams) ---------- */
+  function bar(n, of) { var w = of ? Math.round(n / of * 100) : 0; return '<span class="pbbar"><i style="width:' + w + '%"></i></span>'; }
+  function dmy(d) { var p = d.split('-'); return +p[2] + '.' + +p[1]; }
+  function progress(subs) {
+    var all = [].concat.apply([], subs.map(function (s) { return s.qs; }));
+    var seen = all.filter(function (q) { return S.seen[q.id]; }).length;
+    var ans = all.filter(function (q) { return S.last[q.id] != null; }), ok = ans.filter(function (q) { return S.last[q.id] === 1; }).length;
+    var due = all.filter(function (q) { return S.due[q.id]; }).length, dueNow = dueToday(all).length;
+    var h = '<div class="card bcard"><h2>ההתקדמות שלי</h2>' +
+      '<p class="pbrow"><span>נראו</span><b>' + seen + ' מתוך ' + all.length + '</b></p>' + bar(seen, all.length) +
+      '<p class="pbrow"><span>נכון בתשובה האחרונה</span><b>' + ok + ' מתוך ' + ans.length + (ans.length ? ' (' + Math.round(ok / ans.length * 100) + '%)' : '') + '</b></p>' +
+      '<p class="pbrow"><span>טעויות לחזרה</span><b>' + due + (dueNow ? ' · ' + dueNow + ' היום' : '') + '</b></p>';
+    /* today in the 10-day plan: questions seen out of today's work-break topics */
+    var today = ymd(new Date()), day = PLAN.filter(function (d) { return d[0] === today; })[0];
+    if (day) {
+      var ids = (PLUS[today] || []).filter(function (k) { return k[0] === 'quiz'; }).map(function (k) { return k[1]; });
+      var qs = [].concat.apply([], subs.filter(function (x) { return ids.indexOf(x.id) >= 0; }).map(function (x) { return x.qs; }));
+      var sn = qs.filter(function (q) { return S.seen[q.id]; }).length, done = (S.ticks.plan || {})[today];
+      h += '<p class="pbrow"><span>היום בתוכנית: ' + esc(day[1]) + '</span><b>' + (done ? 'סומן כגמור' : qs.length ? sn + ' מתוך ' + qs.length + ' נראו' : esc(day[3])) + '</b></p>' + (qs.length ? bar(sn, qs.length) : '');
+    }
+    var ex = S.exams.slice(-4);
+    h += '<p class="pbrow"><span>מבחנים מעורבים (יעד 85%)</span><b>' + (ex.length ? ex.map(function (e) { return '<span class="' + (e.p >= 85 ? 'pbok' : 'pbbad') + '">' + dmy(e.d) + ': ' + e.p + '%</span>'; }).join(' · ') : (S.best.exam != null ? 'מיטבי ' + S.best.exam + '%' : 'עוד לא נעשה')) + '</b></p>';
+    /* accuracy per topic, weakest first; weak = under 80% with at least 3 answers */
+    var rows = subs.map(function (x) {
+      var a = x.qs.filter(function (q) { return S.last[q.id] != null; }), r = a.filter(function (q) { return S.last[q.id] === 1; }).length;
+      return { s: x, n: x.qs.length, seen: x.qs.filter(function (q) { return S.seen[q.id]; }).length, a: a.length, pct: a.length ? Math.round(r / a.length * 100) : null };
+    }).sort(function (x, y) { return (x.pct == null ? 101 : x.pct) - (y.pct == null ? 101 : y.pct); });
+    var weak = rows.filter(function (r) { return r.a >= 3 && r.pct < 80; }).length;
+    h += '<details class="pbtop"><summary><h3>דיוק לפי נושא' + (weak ? ' · נושאים חלשים: ' + weak : '') + '</h3></summary>';
+    rows.forEach(function (r) {
+      var w = r.a >= 3 && r.pct < 80;
+      h += '<button type="button" class="pbt' + (w ? ' pbweak' : '') + '" data-pb="quiz" data-id="' + esc(r.s.id) + '"><span>' + esc(r.s.title) + '</span><b>' + (r.pct == null ? '-' : r.pct + '%') + '</b><small>נראו ' + r.seen + ' מתוך ' + r.n + '</small>' + bar(r.seen, r.n) + '</button>';
+    });
+    return h + '<p class="bsub">נשמר רק במכשיר הזה. הדיוק נספר מ-22.12, מהתשובה האחרונה לכל שאלה.</p></details></div>';
+  }
   function home() {
     var subs = subjects();
     var total = subs.reduce(function (n, s) { return n + s.qs.length; }, 0);
-    var h = '<div class="card bcard"><div class="bbig">' + countdown() + '</div><p class="bsub">רביעי 30.12.2026 בשעה 17:00, עיוני ומעשי. שיעורים 22-29.</p>' +
+    var h = progress(subs) + '<div class="card bcard"><div class="bbig">' + countdown() + '</div><p class="bsub">רביעי 30.12.2026 בשעה 17:00, עיוני ומעשי. שיעורים 22-29.</p>' +
       '<button type="button" class="bprimary" data-pb="exam">מבחן עיוני (' + Math.min(30, total) + ' שאלות)</button>' +
       '<p class="bsub">' + (S.best.exam != null ? 'ציון מיטבי ' + S.best.exam + '%' : 'עוד לא נעשה') + '</p></div>';
     var dn = dueToday([].concat.apply([], subs.map(function (s) { return s.qs; }))).length;
@@ -820,10 +860,12 @@
       if (st.pick !== q.a) st.wrong.push({ q: q, pick: st.pick });
       record(q, st.pick === q.a);
       S.seen[q.id] = (S.seen[q.id] || 0) + 1;
+      S.last[q.id] = st.pick === q.a ? 1 : 0;
       st.i++;
       if (st.i >= st.qs.length) {
         var pct = Math.round((st.qs.length - st.wrong.length) / st.qs.length * 100);
         if (S.best[st.key] == null || pct > S.best[st.key]) S.best[st.key] = pct;
+        if (st.key === 'exam') S.exams.push({ d: ymd(new Date()), p: pct });
       }
       save(); newOrder();
     }
