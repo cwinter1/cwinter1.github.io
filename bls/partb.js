@@ -417,7 +417,43 @@
   function unseenFirst(qs) {
     return shuffle(qs).sort(function (x, y) { return (S.seen[x.id] || 0) - (S.seen[y.id] || 0); });
   }
-  function srcLine(q) { return q.s ? '<p class="bsrc">מקור: ' + esc(q.s) + '</p>' : ''; }
+  /* slide pictures: site/slides/<deck>-<n>.jpg, rendered by tools/make_slide_images.py from the same labels.
+     Photo-note sources (ספר הקורס, חוברת) have no slide, so they get no button. */
+  function slideList(label) {
+    var out = [], re = /מצגת (\d-\d+), (?:שקף|שקפים) ([\d ,\-]+)/g, m;
+    while ((m = re.exec(label || ''))) {
+      m[2].split(',').forEach(function (part) {
+        part = part.trim();
+        if (!part) return;
+        var r = part.split('-'), a = +r[0], b = r.length > 1 ? +r[1] : a;
+        for (var n = a; n <= b; n++) out.push(m[1] + '-' + n);
+      });
+    }
+    return out;
+  }
+  function srcLine(q) {
+    if (!q.s) return '';
+    var sl = slideList(q.s);
+    return '<p class="bsrc">מקור: ' + esc(q.s) + (sl.length ? ' <button type="button" class="bslide" data-pb="slide" data-id="' + sl.join(',') + '">הצג ' + (sl.length > 1 ? 'שקפים' : 'שקף') + '</button>' : '') + '</p>';
+  }
+  function showSlides(ids) {
+    var o = document.getElementById('pb-slides');
+    if (!o) {
+      o = document.createElement('div');
+      o.id = 'pb-slides';
+      o.setAttribute('role', 'dialog');
+      o.setAttribute('aria-label', 'שקף מהמצגת');
+      document.body.appendChild(o);
+      o.addEventListener('click', function (ev) { if (ev.target.closest('[data-close]')) o.hidden = true; });
+      document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') o.hidden = true; });
+    }
+    o.innerHTML = '<div class="pbs-bar"><button type="button" class="bprimary" data-close="1">סגירה</button></div>' + ids.map(function (id) {
+      var i = id.lastIndexOf('-');
+      return '<figure><img src="slides/' + id + '.jpg" alt="מצגת ' + id.slice(0, i) + ', שקף ' + id.slice(i + 1) + '" loading="lazy"><figcaption>מצגת ' + id.slice(0, i) + ', שקף ' + id.slice(i + 1) + '</figcaption></figure>';
+    }).join('');
+    o.hidden = false;
+    o.scrollTop = 0;
+  }
   function ymd(d) { return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
   function addDays(n) { var d = new Date(); d.setDate(d.getDate() + n); return ymd(d); }
   /* spacing: a miss comes back tomorrow; answered right when due, it comes back after 3 days, then 7, then leaves the review list */
@@ -460,6 +496,10 @@
   /* ---------- DOM ---------- */
   var style = document.createElement('style');
   style.textContent = '.tabs{grid-template-columns:repeat(4,1fr)}.tabs .tab{padding:8px 4px;font-size:13px;line-height:1.25}#view-partb{direction:rtl;text-align:right}#view-partb .pbl{display:flex;gap:10px;align-items:flex-start;border-top:1px solid var(--line);padding:10px 0}#view-partb .pbl p{margin:0;flex:1;min-width:0}#view-partb .pbm{color:var(--warn);font-size:13px;font-weight:600;display:block}#view-partb .pbc{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px solid var(--line)}#view-partb .pbc input{width:22px;height:22px;flex:none}#view-partb .xs{display:flex;gap:12px;align-items:stretch;background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden}#view-partb .xl{flex:none;width:56px;display:flex;align-items:center;justify-content:center;color:#fff;font-size:30px;font-weight:700;background:var(--xc)}#view-partb .xb{flex:1;min-width:0;padding:10px 0 10px 12px}#view-partb .xb h3{margin:0;font-size:17px}#view-partb .xb small{color:var(--muted);display:block;direction:ltr;text-align:right}#view-partb .xchips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}#view-partb .xchips span{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:4px 8px;font-size:14px}#view-partb .xkey{margin:8px 0 0;font-size:14px;font-weight:700;border-right:4px solid var(--xc);padding-right:8px}#view-partb .xarr{text-align:center;color:var(--muted);line-height:1;margin:-8px 0}#view-partb .xh{margin:10px 0 4px;font-size:12px;font-weight:700;color:var(--muted)}#view-partb .xm{display:flex;justify-content:space-between;gap:8px;align-items:baseline;border-top:1px solid var(--line);padding:6px 0;font-size:14px}#view-partb .xm b{font-size:17px;color:var(--ok);white-space:nowrap}#view-partb .xm small{display:block;direction:rtl;color:var(--muted)}';
+  style.textContent += '#view-partb .bslide{margin-inline-start:6px;padding:4px 10px;font-size:13px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:inherit;cursor:pointer}' +
+    '#pb-slides{position:fixed;inset:0;z-index:1000;overflow:auto;background:var(--bg);direction:rtl;padding:0 10px 24px}#pb-slides[hidden]{display:none}' +
+    '#pb-slides .pbs-bar{position:sticky;top:0;background:var(--bg);padding:10px 0;display:flex}#pb-slides .pbs-bar button{width:auto;margin:0}' +
+    '#pb-slides figure{margin:0 0 16px}#pb-slides img{display:block;width:100%;height:auto;max-width:1000px;margin:0 auto;border:1px solid var(--line);border-radius:8px}#pb-slides figcaption{font-size:13px;color:var(--muted);text-align:center;margin-top:4px}';
   style.textContent = style.textContent.replace(/#view-partb (\.x[a-z]*[^{},]*)\{/g, '#view-partb $1,#pb-shortcut $1{');
   var both = function (sel, css) { return '#view-partb ' + sel + ',#pb-shortcut ' + sel + '{' + css + '}'; };
   style.textContent += both('details.xs', 'display:block;flex:none') +
@@ -800,6 +840,7 @@
       }, 150);
       return;
     }
+    else if (act === 'slide') { if (/^[\d,\-]+$/.test(id || '')) showSlides(id.split(',')); return; }
     else if (act === 'check') st = { screen: 'check', id: id };
     else if (act === 'clear') { delete S.ticks[st.id]; save(); }
     else if (act === 'study') {
