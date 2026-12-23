@@ -400,11 +400,45 @@
   };
 
   /* ---------- state ---------- */
-  var S = { best: {}, seen: {}, ticks: {}, due: {}, last: {}, exams: [] };
-  try { var saved = JSON.parse(localStorage.getItem(LS)); if (saved) S = { best: saved.best || {}, seen: saved.seen || {}, ticks: saved.ticks || {}, due: saved.due || {}, last: saved.last || {}, exams: saved.exams || [] }; } catch (e) {}
-  function save() { try { localStorage.setItem(LS, JSON.stringify(S)); } catch (e) {} }
+  /* One record of progress. In BLS Study (Claude) it is kept in the page's database, doc settings/partb, so it is the same on every device
+     and from day to day; the browser keeps a copy. The GitHub site cannot reach that database, so there it is the browser copy only. */
+  function blank() { return { best: {}, seen: {}, ticks: {}, due: {}, last: {}, exams: [], done: {}, t: 0 }; }
+  function shape(v) { var o = blank(); if (v && typeof v === 'object') Object.keys(o).forEach(function (k) { if (v[k] != null) o[k] = v[k]; }); return o; }
+  var S = blank();
+  try { S = shape(JSON.parse(localStorage.getItem(LS))); } catch (e) {}
+  var db = null, dbReady = false, dbTimer = null, dbState = 'local';
+  function stable(v) { return Array.isArray(v) ? '[' + v.map(stable).join(',') + ']' : v && typeof v === 'object' ? '{' + Object.keys(v).sort().map(function (k) { return JSON.stringify(k) + ':' + stable(v[k]); }).join(',') + '}' : JSON.stringify(v); }
+  /* merge two records (this browser and the database): nothing either side saw is lost; where both answered, the newer record wins */
+  function merge(a, b) {
+    a = shape(a); b = shape(b);
+    var nw = (b.t || 0) > (a.t || 0) ? b : a, od = nw === a ? b : a, m = blank(), k;
+    m.t = Math.max(a.t || 0, b.t || 0);
+    [a.seen, b.seen].forEach(function (x) { for (k in x) m.seen[k] = Math.max(m.seen[k] || 0, +x[k] || 0); });
+    [a.best, b.best].forEach(function (x) { for (k in x) if (x[k] != null && (m.best[k] == null || x[k] > m.best[k])) m.best[k] = x[k]; });
+    for (k in od.last) m.last[k] = od.last[k];
+    for (k in nw.last) m.last[k] = nw.last[k];
+    for (k in nw.due) m.due[k] = nw.due[k];
+    for (k in od.due) if (!(k in m.due) && !nw.seen[k]) m.due[k] = od.due[k];
+    [od.ticks, nw.ticks].forEach(function (x) { for (k in x) { var t = m.ticks[k] || (m.ticks[k] = {}); for (var j in x[k]) t[j] = !!x[k][j]; } });
+    [a.done, b.done].forEach(function (x) { for (k in x) { var t = m.done[k] || (m.done[k] = {}); for (var j in x[k]) t[j] = x[k][j]; } });
+    var seenEx = {};
+    a.exams.concat(b.exams).forEach(function (e) { var key = JSON.stringify(e); if (!seenEx[key]) { seenEx[key] = 1; m.exams.push(e); } });
+    m.exams.sort(function (x, y) { return x.d < y.d ? -1 : x.d > y.d ? 1 : 0; });
+    return m;
+  }
+  function saveLocal() { try { localStorage.setItem(LS, JSON.stringify(S)); } catch (e) {} }
+  function pushDb() {
+    if (!db || !dbReady) return;
+    clearTimeout(dbTimer);
+    dbTimer = setTimeout(function () {
+      if (!db) return;
+      Promise.resolve(db.doc('settings/partb').set(JSON.parse(JSON.stringify(S)))).then(function () { dbState = 'db'; }, function () { dbState = 'error'; });
+    }, 600);
+  }
+  /* while the database record has not arrived yet, a change here does not count as newer, so it cannot outvote newer data from another device */
+  function save() { if (!(db && !dbReady)) S.t = Date.now(); saveLocal(); pushDb(); }
 
-  /* topic 'O' (external sources, 24 q) is excluded: not course material; see notes/quarantine-external-topic-O.json. The published artifact still carries it in BLS_DATA until its index.html is patched. */
+  /* topic 'O' (external sources, 24 q) is excluded: not course material; see notes/quarantine-external-topic-O.json. The artifact is now built from the same files as the site. */
   function subjects() {
     var bank = ((window.BLS_DATA || {}).topics || []).filter(function (t) { return t.ch === 4 && t.id !== 'O'; }).map(function (t) {
       var qs = [];
@@ -541,10 +575,13 @@
   simSection.parentNode.insertBefore(view, simSection);
 
   var line = document.getElementById('exam-line');
-  if (line) line.textContent = countdown();
+  /* the header shows Part B until its exam day, then the final exam line from the main tab */
+  if (line && daysLeft() >= 0) line.textContent = countdown();
 
   var OTHER = { study: 'view-bls', info: 'view-info', sim: 'view-sim' };
-  var st = { screen: 'home' };
+  var st = { screen: 'home' }, hist = [];
+  function go(next) { hist.push(st); if (hist.length > 30) hist.shift(); st = next; }
+  function back() { st = hist.pop() || { screen: 'home' }; while (st.screen === 'q' && st.i >= st.qs.length) st = hist.pop() || { screen: 'home' }; }
 
   tabs.addEventListener('click', function (ev) {
     var b = ev.target.closest('.tab');
@@ -596,7 +633,7 @@
       var w = r.a >= 3 && r.pct < 80;
       h += '<button type="button" class="pbt' + (w ? ' pbweak' : '') + '" data-pb="quiz" data-id="' + esc(r.s.id) + '"><span>' + esc(r.s.title) + '</span><b>' + (r.pct == null ? '-' : r.pct + '%') + '</b><small>נראו ' + r.seen + ' מתוך ' + r.n + '</small>' + bar(r.seen, r.n) + '</button>';
     });
-    return h + '<p class="bsub">נשמר רק במכשיר הזה. הדיוק נספר מ-22.12, מהתשובה האחרונה לכל שאלה.</p></details></div>';
+    return h + '<p class="bsub">הדיוק נספר מ-22.12, מהתשובה האחרונה לכל שאלה.</p></details><p class="bsub">' + saveLine() + '</p></div>';
   }
   /* ---------- vital signs by age: the direction, with the anchors the slides give (4-5 slides 9, 17; 2-5 slide 25) ---------- */
   var TREND = [
@@ -606,7 +643,7 @@
     ['חום גוף', '↓ נמוך יותר בזקן', [['מתחת לשנה', '37.0-37.6'], ['18+', '36.0-37.5'], ['65+', '35.9-36.3']]]
   ];
   function trend() {
-    var h = '<button type="button" class="bback" data-pb="home">חזרה</button><div class="card bcard"><h2>מגמת מדדים: מיילוד עד זקן</h2><p class="bsub">ללמוד את הכיוון ואת העוגנים, לא כל מספר. שתי הטבלאות במצגת 4-5 (שקף 9 ושקף 17) נותנות מספרים שונים לאותם גילאים, למשל דופק מתחת לגיל שנה 120-160 מול 90-160, אבל הכיוון זהה בשתיהן.</p></div>';
+    var h = '<button type="button" class="bback" data-pb="back">חזרה</button><div class="card bcard"><h2>מגמת מדדים: מיילוד עד זקן</h2><p class="bsub">ללמוד את הכיוון ואת העוגנים, לא כל מספר. שתי הטבלאות במצגת 4-5 (שקף 9 ושקף 17) נותנות מספרים שונים לאותם גילאים, למשל דופק מתחת לגיל שנה 120-160 מול 90-160, אבל הכיוון זהה בשתיהן.</p></div>';
     TREND.forEach(function (t) {
       h += '<div class="card bcard"><h2>' + t[0] + ' <span class="pbtr">' + t[1] + '</span></h2>' + t[2].map(function (r) { return '<p class="pbrow"><span>' + r[0] + '</span><b>' + r[1] + '</b></p>'; }).join('') + '</div>';
     });
@@ -614,10 +651,22 @@
     h += '<div class="card bcard"><h2>השקפים</h2><div class="blist"><button type="button" class="bsec" data-pb="slide" data-id="4-5-17">טבלת PALS, מצגת 4-5 שקף 17</button><button type="button" class="bsec" data-pb="slide" data-id="4-5-9">טבלת הזקן, מצגת 4-5 שקף 9</button><button type="button" class="bsec" data-pb="slide" data-id="2-5-25">לחץ דם נמוך בילד, מצגת 2-5 שקף 25</button></div>' + planTask(['quiz', 'trend']) + '</div>';
     return h;
   }
+  function todayCard() {
+    var today = ymd(new Date()), d = PLAN.filter(function (x) { return x[0] === today; })[0];
+    if (!d) return '';
+    var tasks = dayTasks(today), n = tasks.filter(function (k) { return doneOn(today, k); }).length, closed = (S.ticks.plan || {})[today];
+    var h = '<div class="card bcard"><h2>היום: ' + esc(d[1]) + ' · ' + esc(d[3]) + '</h2><p class="bsub">' + esc(d[4]) + (PLUSNOTE[today] ? ' ' + esc(PLUSNOTE[today]) : '') + '</p>';
+    if (tasks.length) h += '<p class="pbrow"><span>סיימת היום</span><b>' + n + ' מתוך ' + tasks.length + '</b></p>' + bar(n, tasks.length) + '<div class="blist">' + tasks.map(function (k) { return planTask(k, today); }).join('') + '</div>';
+    h += '<label class="pbc"><input type="checkbox" data-plan="' + today + '"' + (closed ? ' checked' : '') + '><span>סיימתי את היום</span></label>';
+    return h + '<button type="button" class="bsec" data-pb="plan">לכל התוכנית</button></div>';
+  }
+  function saveLine() {
+    return dbState === 'db' ? 'ההתקדמות נשמרת ב-BLS Study, ונראית בכל מכשיר.' : dbState === 'error' ? 'השמירה ב-BLS Study נכשלה, ההתקדמות נשמרה בדפדפן הזה.' : 'ההתקדמות נשמרת בדפדפן הזה. ב-BLS Study ב-Claude היא נשמרת בכל מכשיר.';
+  }
   function home() {
     var subs = subjects();
     var total = subs.reduce(function (n, s) { return n + s.qs.length; }, 0);
-    var h = progress(subs) + '<div class="card bcard"><div class="bbig">' + countdown() + '</div><p class="bsub">רביעי 30.12.2026 בשעה 17:00, עיוני ומעשי. שיעורים 22-29.</p>' +
+    var h = todayCard() + progress(subs) + '<div class="card bcard"><div class="bbig">' + countdown() + '</div><p class="bsub">רביעי 30.12.2026 בשעה 17:00, עיוני ומעשי. שיעורים 22-29.</p>' +
       '<button type="button" class="bprimary" data-pb="exam">מבחן עיוני (' + Math.min(30, total) + ' שאלות)</button>' +
       '<p class="bsub">' + (S.best.exam != null ? 'ציון מיטבי ' + S.best.exam + '%' : 'עוד לא נעשה') + '</p></div>';
     var dn = dueToday([].concat.apply([], subs.map(function (s) { return s.qs; }))).length;
@@ -677,7 +726,18 @@
     '2026-12-28': 'השקף של כל טעות, ו-20 דק׳ טראומה בקול.',
     '2026-12-29': 'במקום הסקירה הקלה: מבחן עיוני מעורב אחרון ברצף אחד, רק הטעויות, מקרה אחד מכל סוג בקול, ולישון מוקדם.'
   };
-  function planTask(k) {
+  function doneOn(day, k) { return !!((S.done || {})[day] || {})[k[0] + ':' + k[1]]; }
+  function markDone(k) { var d = ymd(new Date()), x = S.done[d] || (S.done[d] = {}); x[k[0] + ':' + k[1]] = new Date().toTimeString().slice(0, 5); }
+  function dayTasks(day) {
+    var d = PLAN.filter(function (x) { return x[0] === day; })[0], seen = {}, out = [];
+    (d ? d[5] : []).concat(PLUS[day] || []).forEach(function (k) { var key = k[0] + ':' + k[1]; if (!seen[key]) { seen[key] = 1; out.push(k); } });
+    return out;
+  }
+  function planTask(k, day) {
+    var mark = day && doneOn(day, k) ? '<span class="pbok">✓ ' + esc(S.done[day][k[0] + ':' + k[1]]) + '</span> ' : '';
+    return planTask0(k).replace('<b>', '<b>' + mark);
+  }
+  function planTask0(k) {
     if (k[0] === 'check') return '<button type="button" class="bbtn" data-pb="check" data-id="' + k[1] + '"><b>' + CHECKS[k[1]].title + '</b><small>רשימת תיוג</small></button>';
     if (k[0] === 'exam') return '<button type="button" class="bbtn" data-pb="exam"><b>מבחן עיוני מעורב</b><small>30 שאלות' + (S.best.exam != null ? ' · ציון מיטבי ' + S.best.exam + '%' : '') + '</small></button>';
     if (k[0] === 'daily') return '<button type="button" class="bbtn" data-pb="daily"><b>סט יומי מעורב</b><small>' + DAILY + ' שאלות</small></button>';
@@ -688,18 +748,18 @@
   }
   function plan() {
     var n = new Date(), today = n.getFullYear() + '-' + ('0' + (n.getMonth() + 1)).slice(-2) + '-' + ('0' + n.getDate()).slice(-2);
-    var h = '<button type="button" class="bback" data-pb="home">חזרה</button><div class="card bcard"><h2>תוכנית 10 ימים: 20-30.12</h2><p class="bsub">המבחן: רביעי 30.12 בשעה 17:00, עיוני ומעשי. בימי קורס בין 17:00 ל-22:00: עד 10 דקות לפני השיעור, שליפה מהזיכרון בלבד. אם המועד זז: להשאיר את הבדיקה הראשונה, את הסימולציה השנייה יומיים לפני, ואת הסקירה הקלה יום לפני.</p></div>' +
+    var h = '<button type="button" class="bback" data-pb="back">חזרה</button><div class="card bcard"><h2>תוכנית 10 ימים: 20-30.12</h2><p class="bsub">המבחן: רביעי 30.12 בשעה 17:00, עיוני ומעשי. בימי קורס בין 17:00 ל-22:00: עד 10 דקות לפני השיעור, שליפה מהזיכרון בלבד. אם המועד זז: להשאיר את הבדיקה הראשונה, את הסימולציה השנייה יומיים לפני, ואת הסקירה הקלה יום לפני.</p></div>' +
       '<div class="card bcard"><h2>תוספת מ-22.12</h2><p class="bsub">בהפסקות בעבודה: כ-50 שאלות ביום בשניים-שלושה סבבים, כך שעד 29.12 כל שאלות חלק ב נראו פעם אחת. קודם הנושאים מהניסיון הראשון: ALS והפרעות קצב, מגמת המדדים לפי גיל (מיילוד עד זקן), חום בילדים, דלקת קרום המוח, צלילה ודלקת ריאות. בבית או באוטובוס: השקף של כל טעות, קוראים את כולו ולא רק את התשובה, ו-15 עד 20 דק׳ מעשי בקול לפי הצ׳קליסט. בנוסף לסימולציה של 28.12, עוד שני מבחנים מעורבים, ב-24.12 וב-29.12, כל אחד ברצף אחד. היעד במבחנים: 85% ומעלה.</p></div>';
     PLAN.forEach(function (d) {
       var plus = PLUS[d[0]], done = (S.ticks.plan || {})[d[0]];
-      h += '<details class="card bcard"' + (d[0] === today ? ' open' : '') + '><summary><h2>' + (done ? '✓ ' : '') + d[1] + ' · ' + d[3] + (d[0] === today ? ' (היום)' : '') + '</h2></summary><p class="bsub">' + d[2] + '. ' + d[4] + '</p><div class="blist">' + d[5].map(planTask).join('') + '</div>' +
-        (plus ? '<p class="bsub"><b>תוספת מ-22.12, בהפסקות בעבודה:</b> כל נושא עד שכל השאלות שלו נראו (כל סבב מביא קודם שאלות שלא ראית). ' + esc(PLUSNOTE[d[0]] || '') + '</p><div class="blist">' + plus.map(planTask).join('') + '</div>' : '') +
+      h += '<details class="card bcard"' + (d[0] === today ? ' open' : '') + '><summary><h2>' + (done ? '✓ ' : '') + d[1] + ' · ' + d[3] + (d[0] === today ? ' (היום)' : '') + '</h2></summary><p class="bsub">' + d[2] + '. ' + d[4] + '</p><div class="blist">' + d[5].map(function (k) { return planTask(k, d[0]); }).join('') + '</div>' +
+        (plus ? '<p class="bsub"><b>תוספת מ-22.12, בהפסקות בעבודה:</b> כל נושא עד שכל השאלות שלו נראו (כל סבב מביא קודם שאלות שלא ראית). ' + esc(PLUSNOTE[d[0]] || '') + '</p><div class="blist">' + plus.filter(function (k) { return d[5].every(function (x) { return x[0] !== k[0] || x[1] !== k[1]; }); }).map(function (k) { return planTask(k, d[0]); }).join('') + '</div>' : '') +
         '<label class="pbc"><input type="checkbox" data-plan="' + d[0] + '"' + (done ? ' checked' : '') + '><span>סיימתי את היום</span></label></details>';
     });
     return h;
   }
   function question() {
-    var back = '<button type="button" class="bback" data-pb="home">חזרה</button><div class="card bcard">';
+    var back = '<button type="button" class="bback" data-pb="back">חזרה</button><div class="card bcard">';
     if (st.i >= st.qs.length) return back + result() + '</div>';
     var q = st.qs[st.i];
     var h = '<p class="bprog">' + esc(st.title) + ' · שאלה ' + (st.i + 1) + ' מתוך ' + st.qs.length + '</p><p class="bq">' + esc(q.q) + '</p><div class="bopts">';
@@ -724,7 +784,7 @@
     st.wrong.forEach(function (w) {
       h += '<div class="brev"><p class="bq">' + esc(w.q.q) + '</p><p class="bexp">בחרת: ' + esc(w.q.o[w.pick]) + '</p><p class="bexp"><b>נכון: ' + esc(w.q.o[w.q.a]) + '</b></p><p class="bexp">' + esc(w.q.e) + '</p>' + srcLine(w.q) + '</div>';
     });
-    return h + '<button type="button" class="bprimary" data-pb="home">חזרה</button>';
+    return h + '<button type="button" class="bprimary" data-pb="back">חזרה</button>';
   }
   var ALL = '<button type="button" class="bsec" data-all="1">לפתוח / לסגור הכול</button>';
   function card(title, body, extra) {
@@ -740,7 +800,7 @@
     ['E', '#5b4bb0', 'חשיפה', 'Exposure', ['חיפוש פציעות נוספות', 'ידיים על החלקים האחוריים', 'בדיקת גב בהעמסה ללוח', 'צנעת הפרט'], 'לכסות: מניעת היפותרמיה']
   ];
   function xinfo() {
-    var h = '<button type="button" class="bback" data-pb="home">חזרה</button><div class="card bcard"><h2>טראומה: סבב ראשוני XABCDE</h2><p class="bsub">בטיחות והערכת סביבה, ואז לפי הסדר. מצגת 3-2.</p>' + ALL + '</div>';
+    var h = '<button type="button" class="bback" data-pb="back">חזרה</button><div class="card bcard"><h2>טראומה: סבב ראשוני XABCDE</h2><p class="bsub">בטיחות והערכת סביבה, ואז לפי הסדר. מצגת 3-2.</p>' + ALL + '</div>';
     XSTEPS.forEach(function (s, i) {
       h += (i ? '<div class="xarr">↓</div>' : '') + '<details class="xs" style="--xc:' + s[1] + '"><summary><span class="xl">' + s[0] + '</span><h3>' + s[2] + '</h3></summary><div class="xb"><small>' + s[3] + '</small><div class="xchips">' + s[4].map(function (c) { return '<span>' + c + '</span>'; }).join('') + '</div><p class="xkey">' + s[5] + '</p></div></details>';
     });
@@ -767,7 +827,7 @@
       'לא תמיד צריך הפשטה מלאה. לכסות ולשמור על צנעת הפרט']
   ];
   function minfo() {
-    var h = '<button type="button" class="bback" data-pb="home">חזרה</button><div class="card bcard"><h2>חולה: סכמת ABCDE</h2><p class="bsub">קודם בטיחות, רושם ראשוני והכרה. ערכים למבוגר.</p>' + ALL + '</div>';
+    var h = '<button type="button" class="bback" data-pb="back">חזרה</button><div class="card bcard"><h2>חולה: סכמת ABCDE</h2><p class="bsub">קודם בטיחות, רושם ראשוני והכרה. ערכים למבוגר.</p>' + ALL + '</div>';
     MSTEPS.forEach(function (s, i) {
       h += (i ? '<div class="xarr">↓</div>' : '') + '<details class="xs" style="--xc:' + s[1] + '"><summary><span class="xl">' + s[0] + '</span><h3>' + s[2] + '</h3></summary><div class="xb"><div class="xh">לבדוק</div><div class="xchips">' + s[3].map(function (c) { return '<span>' + c + '</span>'; }).join('') + '</div>' + (s[4].length ? '<div class="xh">למדוד · תקין</div>' : '') + s[4].map(function (m) { return '<div class="xm"><span>' + m[0] + '<small>' + m[1] + '</small></span><b' + (m[0] === 'היפוגליקמיה' ? ' style="color:var(--warn)"' : '') + '><bdi dir="ltr">' + m[2] + '</bdi></b></div>'; }).join('') + '<p class="xkey">' + s[5] + '</p></div></details>';
     });
@@ -834,11 +894,12 @@
   function checklist() {
     var c = CHECKS[st.id], t = S.ticks[st.id] || {};
     var done = c.items.filter(function (_, i) { return t[i]; }).length;
-    var h = '<button type="button" class="bback" data-pb="home">חזרה</button><div class="card bcard"><h2>' + c.title + '</h2><p class="bsub">תרגל בקול וסמן. ' + done + ' מתוך ' + c.items.length + '. הסדר לפי ' + c.src + ', לא טופס הבוחן.</p>';
+    var h = '<button type="button" class="bback" data-pb="back">חזרה</button><div class="card bcard"><h2>' + c.title + '</h2><p class="bsub">תרגל בקול וסמן. ' + done + ' מתוך ' + c.items.length + '. הסדר לפי ' + c.src + ', לא טופס הבוחן.</p>';
     c.items.forEach(function (x, i) {
       h += '<label class="pbc"><input type="checkbox" data-tick="' + i + '"' + (t[i] ? ' checked' : '') + '><span>' + x + '</span></label>';
     });
-    return h + '<button type="button" class="bsec" data-pb="clear">לנקות ולהתחיל מחדש</button></div>';
+    var when = ((S.done || {})[ymd(new Date())] || {})['check:' + st.id];
+    return h + '<button type="button" class="bprimary" data-pb="checkdone">' + (when ? 'סיימתי (סומן ב-' + esc(when) + ')' : 'סיימתי') + '</button><button type="button" class="bsec" data-pb="clear">לנקות ולהתחיל מחדש</button></div>';
   }
   function render() {
     view.innerHTML = st.screen === 'abcde' ? minfo() : st.screen === 'xabc' ? xinfo() : st.screen === 'q' ? question() : st.screen === 'check' ? checklist() : st.screen === 'plan' ? plan() : st.screen === 'trend' ? trend() : home();
@@ -849,7 +910,7 @@
     if (st.i < st.qs.length) st.order = shuffle(st.qs[st.i].o.map(function (_, i) { return i; }));
   }
   function start(key, title, qs, feedback) {
-    st = { screen: 'q', key: key, title: title, qs: qs, i: 0, wrong: [], feedback: feedback };
+    go({ screen: 'q', key: key, title: title, qs: qs, i: 0, wrong: [], feedback: feedback });
     newOrder();
   }
   function examSet() {
@@ -862,9 +923,26 @@
     return shuffle(out);
   }
 
+  (async function () {
+    var cap = null;
+    try { cap = (window.claude && window.claude.use) ? await window.claude.use('db') : null; } catch (e) { cap = null; }
+    if (!cap) return;
+    db = cap;
+    try {
+      db.doc('settings/partb').onSnapshot(function (snap) {
+        /* always merge what arrives, even while a save of ours waits, so the other device's answers are kept */
+        var remote = snap && snap.exists ? snap.data() : null, m = merge(S, remote);
+        var differs = stable(m) !== stable(shape(remote));
+        S = m; saveLocal(); dbState = 'db'; dbReady = true;
+        if (differs) pushDb();
+        if (!view.hidden && st.screen !== 'q' && st.screen !== 'check') render();
+      }, function () { db = null; dbState = 'error'; if (!view.hidden && st.screen === 'home') render(); });
+    } catch (e) { db = null; dbState = 'error'; }
+  })();
+
   view.addEventListener('change', function (ev) {
     var pd = ev.target.getAttribute('data-plan');
-    if (pd != null) { var pt = S.ticks.plan || (S.ticks.plan = {}); if (ev.target.checked) pt[pd] = true; else delete pt[pd]; save(); render(); return; }
+    if (pd != null) { var pt = S.ticks.plan || (S.ticks.plan = {}); pt[pd] = !!ev.target.checked; save(); render(); return; }
     var i = ev.target.getAttribute('data-tick');
     if (i == null) return;
     var t = S.ticks[st.id] || (S.ticks[st.id] = {});
@@ -874,7 +952,9 @@
     var b = ev.target.closest('[data-pb]');
     if (!b) return;
     var act = b.getAttribute('data-pb'), id = b.getAttribute('data-id');
-    if (act === 'home') st = { screen: 'home' };
+    if (act === 'home') { hist = []; st = { screen: 'home' }; }
+    else if (act === 'back') back();
+    else if (act === 'checkdone') { markDone(['check', st.id]); save(); back(); }
     else if (act === 'exam') start('exam', 'מבחן עיוני', examSet(), false);
     else if (act === 'daily') start('daily', 'סט יומי', dailySet(), true);
     else if (act === 'quiz') {
@@ -893,13 +973,14 @@
         var pct = Math.round((st.qs.length - st.wrong.length) / st.qs.length * 100);
         if (S.best[st.key] == null || pct > S.best[st.key]) S.best[st.key] = pct;
         if (st.key === 'exam') S.exams.push({ d: ymd(new Date()), p: pct });
+        markDone(st.key === 'exam' || st.key === 'daily' ? [st.key, ''] : ['quiz', st.key]);
       }
       save(); newOrder();
     }
-    else if (act === 'plan') st = { screen: 'plan' };
-    else if (act === 'trend') st = { screen: 'trend' };
-    else if (act === 'abcde') st = { screen: 'abcde' };
-    else if (act === 'xabc') st = { screen: 'xabc' };
+    else if (act === 'plan') go({ screen: 'plan' });
+    else if (act === 'trend') go({ screen: 'trend' });
+    else if (act === 'abcde') go({ screen: 'abcde' });
+    else if (act === 'xabc') go({ screen: 'xabc' });
     else if (act === 'xfull') {
       document.getElementById('tab-info').click();
       setTimeout(function () {
@@ -911,8 +992,8 @@
       return;
     }
     else if (act === 'slide') { if (/^[\d,\-]+$/.test(id || '')) showSlides(id.split(',')); return; }
-    else if (act === 'check') st = { screen: 'check', id: id };
-    else if (act === 'clear') { delete S.ticks[st.id]; save(); }
+    else if (act === 'check') go({ screen: 'check', id: id });
+    else if (act === 'clear') { var ct = S.ticks[st.id] || {}; Object.keys(ct).forEach(function (j) { ct[j] = false; }); save(); }
     else if (act === 'study') {
       document.getElementById('tab-info').click();
       setTimeout(function () {
