@@ -3118,7 +3118,7 @@ window.__sim={S:function(){return S},DATA:DATA};
   }
   function startQueue(queue, mode, tid, screen) {
     bs.queue = queue; bs.qi = 0; bs.score = 0; bs.mode = mode; bs.tid = tid; bs.screen = screen;
-    bs.picks = []; bs.answered = false; bs.step = 2;
+    bs.picks = []; bs.answered = false; bs.step = 2; bs.wrong = []; bs.res = {};
     bs.order = queue.length ? shuffle(queue[0].o.map(function (_, i) { return i; })) : [];
   }
   /* Questions seen in earlier full exams (each exam attempt stores its question ids). */
@@ -3272,9 +3272,26 @@ window.__sim={S:function(){return S},DATA:DATA};
   function unseenCount(ch) { var sm = seenMap(); return chPool(ch).filter(function (q) { return !sm[q.id]; }).length; }
   function hhmm() { var d = new Date(); return pad(d.getHours()) + ':' + pad(d.getMinutes()); }
   function fmtDate(k) { var p = k.split('-'); return p[2] + '.' + p[1]; }
+  function qIndex() { var m = {}; BD.topics.forEach(function (t) { allQs(t).forEach(function (q) { m[q.id] = { q: q, topic: t.title }; }); }); return m; }
+  function wrongList(e, by) {
+    if (!e.w) return '';
+    if (!e.w.length) return '<p class="bsub">בלי טעויות.</p>';
+    return '<details><summary class="bsub">מה לא היה נכון (' + e.w.length + ')</summary>' + e.w.map(function (w) { var x = by[w[0]]; return x ? '<div class="brev"><p class="bq">' + esc(x.q.q) + '</p>' + pickLines(x.q, w[1]) + '<p class="bexp">' + esc(x.q.e) + '</p>' + srcLine(x.q) + '</div>' : ''; }).join('') + '</details>';
+  }
+  function weakCard(by) {
+    var miss = {}; (B.exams || []).concat(B.rounds || []).forEach(function (e) { (e.w || []).forEach(function (w) { var x = by[w[0]]; if (x) miss[x.topic] = (miss[x.topic] || 0) + 1; }); });
+    var top = Object.keys(miss).sort(function (a, b) { return miss[b] - miss[a]; }).slice(0, 8);
+    return top.length ? '<div class="card bcard"><h2>על מה לחזק</h2>' + top.map(function (t) { return '<p class="bexp"><b>' + esc(t) + ':</b> ' + miss[t] + ' טעויות</p>'; }).join('') + '</div>' : '';
+  }
+  function roundsCard(by) {
+    var r = (B.rounds || []).slice().reverse().slice(0, 20);
+    if (!r.length) return '';
+    return '<div class="card bcard"><h2>תרגולים קודמים</h2>' + r.map(function (e) { var t = e.tid && topicOf(e.tid); return '<p class="bexp"><b>' + fmtDate(e.d) + ' ' + e.t + ' · ' + esc(e.k === 'review' ? 'תרגול חוזר' : t ? t.title : 'תרגול') + ':</b> ' + Math.round(e.s / e.n * 100) + '% (' + e.s + ' מתוך ' + e.n + ')</p>' + wrongList(e, by); }).join('') + '</div>';
+  }
   function attemptsCard() {
+    var by = qIndex();
     var ex = (B.exams || []).map(function (e, i) { return { e: e, i: i }; });
-    if (!ex.length) return '';
+    if (!ex.length) return weakCard(by) + roundsCard(by);
     var byDay = {};
     ex.forEach(function (x) { (byDay[x.e.d] = byDay[x.e.d] || []).push(x); });
     var days = Object.keys(byDay).sort().reverse();
@@ -3285,11 +3302,11 @@ window.__sim={S:function(){return S},DATA:DATA};
       list.forEach(function (x) {
         var e = x.e, p = Math.round(e.s / e.n * 100), nm = (KINDS[e.k] || { title: e.k }).title;
         var pm = passOf(e.k) * 100;
-        h += '<div class="batt ' + (p >= pm ? 'ok' : 'bad') + '"><span class="battt">' + (e.t || '') + '</span><b>' + nm + '</b><span>' + e.s + ' מתוך ' + e.n + '</span><strong>' + p + '%</strong><em>' + (p >= pm ? 'עבר' : 'לא עבר') + '</em></div>';
+        h += '<div class="batt ' + (p >= pm ? 'ok' : 'bad') + '"><span class="battt">' + (e.t || '') + '</span><b>' + nm + '</b><span>' + e.s + ' מתוך ' + e.n + '</span><strong>' + p + '%</strong><em>' + (p >= pm ? 'עבר' : 'לא עבר') + '</em></div>' + wrongList(e, by);
       });
       h += '</div>';
     });
-    return h + '</div>';
+    return weakCard(by) + h + '</div>' + roundsCard(by);
   }
   function progressCard() {
     var kinds = {};
@@ -3334,7 +3351,8 @@ window.__sim={S:function(){return S},DATA:DATA};
     var topicId = q.id.charAt(0), o = tp(topicId), at = o.missed.indexOf(q.id);
     if (bs.lastOk && at >= 0) o.missed.splice(at, 1);
     if (!bs.lastOk && at < 0) o.missed.push(q.id);
-    if (bs.mode === 'daily') { var c = chOf(q), r = bs.res[c] = bs.res[c] || [0, 0]; r[1]++; if (bs.lastOk) r[0]++; else bs.wrong.push({ q: q, picks: bs.picks.slice() }); }
+    if (bs.mode === 'daily') { var c = chOf(q), r = bs.res[c] = bs.res[c] || [0, 0]; r[1]++; if (bs.lastOk) r[0]++; }
+    if (!bs.lastOk) bs.wrong.push({ q: q, picks: bs.picks.slice() });
     dayRec().q = (dayRec().q || 0) + 1;
     touchB();
   }
@@ -3342,8 +3360,10 @@ window.__sim={S:function(){return S},DATA:DATA};
     var n = bs.queue.length, p = Math.round(bs.score / n * 100);
     
     if (bs.mode === 'item') { tp(bs.tid).done[bs.iid] = true; }
-    if (bs.mode === 'exam') { B.exams = B.exams || []; B.exams.push({ d: todayKey(), t: hhmm(), k: bs.examKind, s: bs.score, n: n, q: bs.queue.map(function (q) { return q.id; }) }); }
-    if (bs.mode === 'daily') { B.exams = B.exams || []; B.exams.push({ d: todayKey(), t: hhmm(), k: 'daily', s: bs.score, n: n, q: bs.queue.map(function (q) { return q.id; }), c: bs.res }); if (p >= DAILY_PASS * 100) dayRec().daily = true; }
+    var wr = (bs.wrong || []).map(function (w) { return [w.q.id, w.picks]; });
+    if (bs.mode === 'round' || bs.mode === 'review') { B.rounds = (B.rounds || []).concat({ d: todayKey(), t: hhmm(), k: bs.mode, tid: bs.tid || '', s: bs.score, n: n, w: wr }).slice(-100); }
+    if (bs.mode === 'exam') { B.exams = B.exams || []; B.exams.push({ d: todayKey(), t: hhmm(), k: bs.examKind, s: bs.score, n: n, q: bs.queue.map(function (q) { return q.id; }), w: wr }); }
+    if (bs.mode === 'daily') { B.exams = B.exams || []; B.exams.push({ d: todayKey(), t: hhmm(), k: 'daily', s: bs.score, n: n, q: bs.queue.map(function (q) { return q.id; }), c: bs.res, w: wr }); if (p >= DAILY_PASS * 100) dayRec().daily = true; }
     if (bs.mode === 'round') { var o = tp(bs.tid); o.tries = (o.tries || 0) + 1; if (o.best == null || p > o.best) o.best = p; }
     markStudied(); touchB();
   }
